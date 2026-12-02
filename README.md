@@ -1,0 +1,127 @@
+# Referral Triage Project
+
+> **Prototype on synthetic data only.** Not approved for real patient data or clinical use. Every output is a recommendation for qualified clinical staff to review. The free Gemini tier may use submitted content to improve Google's products, so never submit real patient information.
+
+An intake triage tool for three specialty clinics: Blue (Cardiology), Red (Orthopedics) and Green (Neurology). It reads a faxed referral PDF and decides:
+- where the patient should go (one or more of the three clinics, the emergency department, or back to the referring provider);
+- how urgently (emergent, urgent, routine);
+- what happens next.
+
+Every fact behind a decision shows its packet page and a quote checked against the PDF.
+
+## How to run
+
+Requirements: Python 3.10+, internet access, and a free Gemini API key from [Google AI Studio](https://aistudio.google.com) ("Get API key"). No paid services or special hardware.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env      # then paste your key after GEMINI_API_KEY=
+streamlit run app.py
+```
+
+On macOS/Linux, use `source .venv/bin/activate` and `cp`. The app opens at http://localhost:8501. Pick a packet from the `packets/` folder or upload any PDF.
+
+**Without a key or internet:**
+- The UI still runs and shows a clear **FAILED / UNDETERMINED** result. It never gives a guessed recommendation.
+- The offline test suite runs fully: `pytest -m "not live"`.
+- Packets already analyzed are served from the local cache (`.cache/`, keyed by file hash).
+
+Live tests that call Gemini: `pytest -m live`.
+
+## Demo video
+
+_Link to be added: 90-second to 2-minute walkthrough._
+
+## How it works
+
+```
+PDF ─► 1. pdf_reader   per-page text (PyMuPDF), unreadable-page and missing-page checks
+    ─► 2. extract      Gemini returns structured JSON: page-cited facts, RF1–RF9 red-flag checklist,
+                       proposed problems/destinations, flags. RUBRIC.md is in the prompt.
+    ─► 3. verify       code checks every quote against the real page text, patient identity per page,
+                       negation conflicts, and a keyword "tripwire" scan for missed red flags
+    ─► 4. rules        code applies the red-flag safety floor, revalidates every proposal against
+                       surviving evidence, collects review triggers, reports completeness
+    ─► 5. app.py       Streamlit UI: decision, evidence, red-flag checklist, flags, raw page viewer
+```
+
+| File | Role |
+|---|---|
+| `pipeline/pdf_reader.py` | PDF → one text string per page; declared page count from fax footer/cover |
+| `pipeline/extract.py` | Prompt construction, Gemini call, schema validation, one retry |
+| `pipeline/models.py` | Pydantic contracts: what the model must return vs. what code produces |
+| `pipeline/verify.py` | Quote verification, citation reassignment, identity checks, tripwire |
+| `pipeline/rules.py` | Deterministic decision rules (RUBRIC section C) |
+| `pipeline/__init__.py` | Orchestration, failure handling, cache |
+| `app.py` | Interactive UI |
+| `tests/` | Offline unit tests (fixtures, fake client) + live tests (samples + synthetic packets) |
+
+## Technology and design decisions
+
+| Component | Choice | Why | Considered instead |
+|---|---|---|---|
+| Reading PDFs | **PyMuPDF** | Fast, keeps per-page text so citations are exact; no system dependencies | pdfplumber (slower), OCR/Tesseract (skipped: samples have a text layer; image-only pages are detected and flagged instead) |
+| Extracting information | **Gemini Flash** with a JSON schema | Reads clinical language, negation and context far better than keyword rules; free tier; schema-constrained output | Rules only (brittle on unseen phrasing), local Ollama (free but weaker and slower), Claude (needs a paid key) |
+| Reaching a decision | **Hybrid: LLM proposes, code decides** | The model is good at reading; code is predictable and auditable. Code can add the ED or raise urgency but never lowers it, and it alone sets verification, identity and completeness | LLM-only (can hallucinate evidence; hard to defend), rules-only (fails on unseen packets) |
+| Presenting results | **Streamlit** | Interactive web UI in pure Python; file upload built in | Flask + HTML (more code), React (overkill for 3 hours) |
+| Checking my work | **pytest** with hand-built fixtures and a fake API client, plus live tests | Rules and verification are tested deterministically and for free; live tests cover the real model | Only eyeballing the six samples (doesn't prove generalization) |
+
+## Rubric
+
+[RUBRIC.md](RUBRIC.md) defines:
+- what to extract, with what / why / where / missing-conflicting-outdated handling for each item;
+- the scope of each destination;
+- nine red-flag categories (RF1–RF9) with prototype time windows;
+- the decision rules, and what we deliberately leave out.
+
+The tool uses it in two ways:
+1. The full text of RUBRIC.md is placed in the model prompt, so editing the rubric changes extraction behavior with no code change.
+2. `pipeline/rules.py` implements section C with the same RF IDs and windows. A test fails if code and rubric drift apart.
+
+## How the tool decides
+
+1. **Red-flag checklist.** The model must give a state for all nine categories (present / absent / not documented / uncertain). "Not documented" is never treated as negative, and an "absent" claim needs its own verified quote.
+2. **Safety floor.** A verified red flag within its time window adds the **Emergency department (emergent)** plus a specialty follow-up. Outside the window but unresolved → urgent with prompt clinician review. Old findings are never assumed safe. Unknown date → treated as recent.
+3. **Revalidation.** Each model-proposed destination is kept only if at least one of its supporting facts survived quote verification and identity checks. Otherwise it's shown struck through as invalidated, and review is triggered.
+4. **Combine.** Overall urgency is the highest destination urgency. The referrer's urgency can raise it, never lower it.
+5. **Next step**, in order of precedence: Send to ED now → Immediate clinician review (unverified emergency) → Clinician review → Hold for missing information → Return to referring provider → Schedule.
+
+## Evidence and uncertainty
+
+- **Citations.** The model must give a page and a short verbatim quote. Code normalizes whitespace, hyphens and quote characters and checks the quote against that page. If it's found on exactly one other page of the same patient, the citation is corrected and flagged. Several matches → "ambiguous"; none → "unverified". The context shown next to each quote is taken from the PDF, not the model.
+- **Patient identity.** Each page is *match*, *mismatch* or *unverified*. Pages printing a conflicting DOB are excluded from the decision and flagged as a privacy issue. Pages with no identifiers are kept but marked.
+- **Timing.** The packet reference date is shown at the top. Facts are labeled current / recent / historical and ongoing / resolved.
+- **Completeness is separate from urgency.** Unreadable pages, missing pages (cover says N, PDF has fewer) or an unconfirmed patient make the assessment *incomplete*. An incomplete packet with a verified emergency still shows **EMERGENT**. Without one it shows **UNDETERMINED: manual triage required**, never routine. API errors and invalid model output after one retry give **FAILED**.
+- **Tripwire.** A deterministic keyword scan triggers review when warning terms appear but the model marked the category not documented, or contradicted its "absent" claim. Keyword hits never count as findings on their own.
+
+## Handling new packets
+
+Drop a PDF into `packets/` or upload it in the sidebar; no code change is needed. Nothing in the code or prompt refers to the sample patients. Unseen packets go through the same extraction, verification and rules. The live test suite includes two synthetic packets the system has never seen: one with only negated and historical symptoms, and one with a wrong-patient page, a missing page and an embedded prompt-injection line.
+
+## Where I invested, and what I skipped
+
+**Invested in:** evidence verification, patient-identity checks, red-flag safety rules, honest failure states, and a test suite that runs without an API key.
+
+**Skipped:**
+- OCR for scanned faxes (detected and flagged instead).
+- Per-page or multi-pass LLM calls.
+- Editing or overriding decisions in the UI.
+- Exporting or sending results.
+- Authentication and audit logging.
+- Clinician validation of the rules and time windows.
+
+## AI tools used
+
+- **Claude Code**: requirements analysis, rubric drafting, code generation and test writing, under my direction and review.
+- **Google Gemini Flash**: inside the application, for structured fact extraction.
+
+## What I would not trust this system to decide on its own
+
+It shouldn't make any final disposition without a person, and especially not:
+- sending someone home instead of to the ED;
+- downgrading a referrer's concern;
+- resolving conflicting records.
+
+The red-flag windows are prototype heuristics, not validated thresholds. The model can still misread a page in ways a verified quote doesn't reveal, such as attributing a finding to the wrong time. A packet can also omit the one fact that matters. The tool's job is to make a clinician's review faster and to make sure the dangerous cases reach the top of the pile, not to replace that review.

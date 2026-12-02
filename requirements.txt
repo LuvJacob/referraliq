@@ -1,0 +1,6 @@
+pymupdf
+google-genai
+streamlit
+pydantic
+python-dotenv
+pytest
