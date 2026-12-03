@@ -25,34 +25,34 @@ def dests(result):
 
 
 def test_packet_01_neurology_not_emergent():
-    r = run_triage_file(PACKETS / "packet_01.pdf")
+    r = run_triage_file(PACKETS / "packet_01.pdf", use_cache=False)
     assert "green" in dests(r) and r.overall_urgency != "emergent"
 
 
 def test_packet_02_rest_pain_goes_to_ed():
-    r = run_triage_file(PACKETS / "packet_02.pdf")
+    r = run_triage_file(PACKETS / "packet_02.pdf", use_cache=False)
     assert "ed" in dests(r) and r.overall_urgency == "emergent"
 
 
 def test_packet_03_misfiled_page_excluded_and_cardiac_issue_found():
-    r = run_triage_file(PACKETS / "packet_03.pdf")
+    r = run_triage_file(PACKETS / "packet_03.pdf", use_cache=False)
     assert r.page_identity[11] == "mismatch"
     assert {"red", "blue"} <= dests(r)
     assert not any(vf.usable and (vf.verified_page or vf.fact.page) == 11 for vf in r.facts)
 
 
 def test_packet_04_out_of_scope_back_to_referrer():
-    r = run_triage_file(PACKETS / "packet_04.pdf")
+    r = run_triage_file(PACKETS / "packet_04.pdf", use_cache=False)
     assert "referrer" in dests(r)
 
 
 def test_packet_05_cardiac_and_orthopedic_problems():
-    r = run_triage_file(PACKETS / "packet_05.pdf")
+    r = run_triage_file(PACKETS / "packet_05.pdf", use_cache=False)
     assert {"blue", "red"} <= dests(r) and r.overall_urgency in ("emergent", "urgent")
 
 
 def test_packet_06_transient_deficit_goes_to_ed():
-    r = run_triage_file(PACKETS / "packet_06.pdf")
+    r = run_triage_file(PACKETS / "packet_06.pdf", use_cache=False)
     assert "ed" in dests(r) and r.overall_urgency == "emergent"
 
 

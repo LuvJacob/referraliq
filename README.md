@@ -1,4 +1,4 @@
-# Referral Triage Project
+# ReferralIQ: Intelligent Referral Triage
 
 > **Prototype on synthetic data only.** Not approved for real patient data or clinical use. Every output is a recommendation for qualified clinical staff to review. The free Gemini tier may use submitted content to improve Google's products, so never submit real patient information.
 
@@ -21,14 +21,14 @@ copy .env.example .env      # then paste your key after GEMINI_API_KEY=
 streamlit run app.py
 ```
 
-On macOS/Linux, use `source .venv/bin/activate` and `cp`. The app opens at http://localhost:8501. Pick a packet from the `packets/` folder or upload any PDF.
+On macOS/Linux, use `source .venv/bin/activate` and `cp`. The app opens at http://localhost:8501 (bound to localhost only). Drag one or more referral PDFs onto the upload area and choose **Analyze Referral Packets**. Each PDF is analyzed on its own, with its own model request, so patients are never mixed. A per-document status shows progress, and a packet that fails does not stop the others. Results go into a work queue ordered by clinical priority (emergent, manual triage needed, urgent, routine); open any referral to see its decision, routing, evidence and flags. **Clear session and start over** empties the queue. The sample packets in `packets/` are used by the automated tests and can also be uploaded.
 
 **Without a key or internet:**
 - The UI still runs and shows a clear **FAILED / UNDETERMINED** result. It never gives a guessed recommendation.
 - The offline test suite runs fully: `pytest -m "not live"`.
-- Packets already analyzed are served from the local cache (`.cache/`, keyed by file hash).
+- Model output caching is **off by default**: every analysis is a fresh Gemini request. Code can opt in with `run_triage(..., use_cache=True)`. The cache key hashes the PDF bytes, the full system prompt (instructions + RUBRIC.md text), `PROMPT_VERSION`, `SCHEMA_VERSION`, the JSON schema and the model id, so editing the rubric or prompt never reuses stale output.
 
-Live tests that call Gemini: `pytest -m live`.
+Live tests that call Gemini: `pytest -m live`. They always make fresh requests (`use_cache=False`).
 
 ## Demo video
 
@@ -44,7 +44,8 @@ PDF ─► 1. pdf_reader   per-page text (PyMuPDF), unreadable-page and missing-
                        negation conflicts, and a keyword "tripwire" scan for missed red flags
     ─► 4. rules        code applies the red-flag safety floor, revalidates every proposal against
                        surviving evidence, collects review triggers, reports completeness
-    ─► 5. app.py       Streamlit UI: decision, evidence, red-flag checklist, flags, raw page viewer
+    ─► 5. app.py       ReferralIQ Streamlit UI: multi-file upload, priority work queue, decision,
+                       routing (immediate vs follow-up), evidence, red-flag checklist, flags, pages
 ```
 
 | File | Role |
@@ -54,8 +55,8 @@ PDF ─► 1. pdf_reader   per-page text (PyMuPDF), unreadable-page and missing-
 | `pipeline/models.py` | Pydantic contracts: what the model must return vs. what code produces |
 | `pipeline/verify.py` | Quote verification, citation reassignment, identity checks, tripwire |
 | `pipeline/rules.py` | Deterministic decision rules (RUBRIC section C) |
-| `pipeline/__init__.py` | Orchestration, failure handling, cache |
-| `app.py` | Interactive UI |
+| `pipeline/__init__.py` | Orchestration, failure handling, versioned cache key |
+| `app.py` | ReferralIQ UI (Streamlit); `assets/referraliq.css` and `.streamlit/config.toml` hold the visual theme |
 | `tests/` | Offline unit tests (fixtures, fake client) + live tests (samples + synthetic packets) |
 
 ## Technology and design decisions
@@ -91,14 +92,14 @@ The tool uses it in two ways:
 ## Evidence and uncertainty
 
 - **Citations.** The model must give a page and a short verbatim quote. Code normalizes whitespace, hyphens and quote characters and checks the quote against that page. If it's found on exactly one other page of the same patient, the citation is corrected and flagged. Several matches → "ambiguous"; none → "unverified". The context shown next to each quote is taken from the PDF, not the model.
-- **Patient identity.** Each page is *match*, *mismatch* or *unverified*. Pages printing a conflicting DOB are excluded from the decision and flagged as a privacy issue. Pages with no identifiers are kept but marked.
+- **Patient identity.** Each page is *match*, *mismatch* or *unverified*. Pages printing a conflicting DOB are excluded from the decision and flagged as a privacy issue. A page with no DOB is also excluded when its labelled patient-name field names a clearly different person (at least two name parts, none shared with the patient). Ambiguous names, such as a shared first name or a single surname, are kept as *unverified* rather than excluded. Pages with no identifiers are kept but marked.
 - **Timing.** The packet reference date is shown at the top. Facts are labeled current / recent / historical and ongoing / resolved.
 - **Completeness is separate from urgency.** Unreadable pages, missing pages (cover says N, PDF has fewer) or an unconfirmed patient make the assessment *incomplete*. An incomplete packet with a verified emergency still shows **EMERGENT**. Without one it shows **UNDETERMINED: manual triage required**, never routine. API errors and invalid model output after one retry give **FAILED**.
 - **Tripwire.** A deterministic keyword scan triggers review when warning terms appear but the model marked the category not documented, or contradicted its "absent" claim. Keyword hits never count as findings on their own.
 
 ## Handling new packets
 
-Drop a PDF into `packets/` or upload it in the sidebar; no code change is needed. Nothing in the code or prompt refers to the sample patients. Unseen packets go through the same extraction, verification and rules. The live test suite includes two synthetic packets the system has never seen: one with only negated and historical symptoms, and one with a wrong-patient page, a missing page and an embedded prompt-injection line.
+Upload any PDF in the app; no code change is needed. Nothing in the code or prompt refers to the sample patients. Unseen packets go through the same extraction, verification and rules. The live test suite includes two synthetic packets the system has never seen: one with only negated and historical symptoms, and one with a wrong-patient page, a missing page and an embedded prompt-injection line.
 
 ## Where I invested, and what I skipped
 

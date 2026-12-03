@@ -105,3 +105,39 @@ def test_negation_inside_positive_statement_is_not_a_conflict():
     ex = extraction(facts=[fact("F1", 1, "generalized hives without respiratory symptoms", assertion="present")])
     identity, _ = check_identity(packet, ex)
     assert not verify_facts(packet, ex, identity)[0].interpretation_conflict
+
+
+# ---------------------------------------------------------------- name-only identity
+
+NO_DOB = "Visit note.\n"
+
+
+def _identity_with_page3(header3: str):
+    packet = make_packet([BODY, BODY, BODY], headers=[HEADER, HEADER, header3])
+    identity, confirmed = check_identity(packet, extraction())
+    assert confirmed
+    return identity[3]
+
+
+def test_explicit_different_name_without_dob_is_mismatch():
+    assert _identity_with_page3("PATIENT: Robert Klein\n" + NO_DOB) == "mismatch"
+    assert _identity_with_page3("Patient Name: Klein, Robert\n" + NO_DOB) == "mismatch"
+
+
+def test_ambiguous_names_are_not_excluded():
+    assert _identity_with_page3("PATIENT: Jane Smith\n" + NO_DOB) == "unverified"   # shares first name
+    assert _identity_with_page3("PATIENT: Klein\n" + NO_DOB) == "unverified"        # single name part
+    assert _identity_with_page3("PATIENT: J. Doe\n" + NO_DOB) == "unverified"       # initial + our last name: not excluded, not confirmed
+
+
+def test_prose_after_patient_word_is_not_a_name_label():
+    assert _identity_with_page3("Called the patient: reports feeling better today.\n") == "unverified"
+
+
+def test_matching_dob_but_different_name_is_not_a_match():
+    assert _identity_with_page3("PATIENT: Robert Klein\nDOB: 1980-01-01\n") == "unverified"
+
+
+def test_page_naming_our_patient_and_another_is_not_excluded():
+    header = "PATIENT: Jane Doe\nNAME: Robert Klein (spouse)\n"
+    assert _identity_with_page3(header) != "mismatch"

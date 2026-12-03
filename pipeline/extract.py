@@ -17,6 +17,14 @@ from .pdf_reader import Packet
 RUBRIC_PATH = Path(__file__).resolve().parent.parent / "RUBRIC.md"
 DEFAULT_MODEL = "gemini-3.8-flash"
 REQUEST_TIMEOUT_MS = 120_000
+# Bump when INSTRUCTIONS change meaning, so cached extractions are not reused.
+PROMPT_VERSION = "2"
+# Bump when LLMExtraction changes shape. The cache key also hashes the full schema.
+SCHEMA_VERSION = "1"
+
+
+def resolve_model(model: str | None = None) -> str:
+    return model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
 
 
 class ExtractionError(Exception):
@@ -98,7 +106,7 @@ def _call_model(client, model: str, system_prompt: str, user_prompt: str) -> str
 
 def extract(packet: Packet, client=None, model: str | None = None) -> tuple[LLMExtraction, str]:
     """Return (validated extraction, raw JSON text). One retry, then ExtractionError."""
-    model = model or os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
+    model = resolve_model(model)
     client = client or make_client()
     system_prompt, user_prompt = build_system_prompt(), build_user_prompt(packet)
 

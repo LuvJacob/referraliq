@@ -106,11 +106,42 @@ def _last_name(name: str | None) -> str | None:
     return parts[-1].lower() if parts else None
 
 
+# An explicitly labelled patient name field at the start of a line ("PATIENT: John Smith",
+# "Patient Name: Smith, John", "Name: ..."), whose value is capitalized words. Prose such as
+# "spoke with patient: she reports" does not qualify. Stays on one line.
+_LABELLED_NAME = re.compile(
+    r"^[ \t]*(?i:patient(?:[ \t]+name)?|name)[ \t]*:[ \t]*"
+    r"([A-Z][A-Za-z'.\-]*(?:[ \t,]+[A-Z][A-Za-z'.\-]*){0,3})",
+    re.MULTILINE,
+)
+_TITLES = {"mr", "mrs", "ms", "miss", "dr", "jr", "sr", "dob", "mrn"}
+
+
+def _name_tokens(name: str | None) -> set[str]:
+    """Meaningful name parts: lowercase, no initials, no titles ('Dr. J. Smith' -> {'smith'})."""
+    tokens = re.split(r"[\s,\-]+", (name or "").lower())
+    return {t.strip(".'") for t in tokens if len(t.strip(".'")) > 1 and t.strip(".'") not in _TITLES}
+
+
+def _explicit_other_name(text: str, patient_tokens: set[str]) -> bool:
+    """True when the page labels a patient name that is clearly someone else.
+
+    Conservative on purpose: the labelled name must have at least two meaningful parts
+    and share NONE of them with the packet patient's name. 'Jane Smith' vs 'Jane Doe'
+    (shared first name, possible name change) or a bare 'Smith' stays ambiguous.
+    """
+    labelled = [_name_tokens(m) for m in _LABELLED_NAME.findall(text)]
+    if any(tokens & patient_tokens for tokens in labelled):
+        return False  # the page also names our patient
+    return any(len(tokens) >= 2 for tokens in labelled)
+
+
 def check_identity(packet: Packet, extraction: LLMExtraction) -> tuple[dict[int, IdentityStatus], bool]:
     """Return (identity status per page, whether the packet patient is confirmed by code).
 
     The patient is confirmed when their last name and DOB both appear on at least two pages.
-    A page is a mismatch only when it prints a DOB that conflicts with the patient's DOB.
+    A page is a mismatch when it prints a DOB that conflicts with the patient's DOB, or, with
+    no DOB on the page, when it explicitly labels a clearly different patient name.
     Pages without identifiers stay "unverified" and are not excluded.
     """
     dob = normalize_dob(extraction.patient_dob)
@@ -128,14 +159,18 @@ def check_identity(packet: Packet, extraction: LLMExtraction) -> tuple[dict[int,
         return statuses, False
 
     full_name = (extraction.patient_name or "").lower()
+    patient_tokens = _name_tokens(extraction.patient_name)
     for page in packet.pages:
         dobs = _labelled_dobs(page.text)
+        other_name = _explicit_other_name(page.text, patient_tokens)
         if dobs:
-            if dobs == {dob}:
-                statuses[page.number] = "match"
-            elif dob not in dobs:
+            if dob not in dobs:
                 statuses[page.number] = "mismatch"
-            # a page listing both the patient's and another DOB stays "unverified"
+            elif dobs == {dob} and not other_name:
+                statuses[page.number] = "match"
+            # our DOB plus another DOB, or our DOB with a different name: stays "unverified"
+        elif other_name:
+            statuses[page.number] = "mismatch"
         elif full_name and full_name in page.text.lower():
             statuses[page.number] = "match"
     return statuses, True

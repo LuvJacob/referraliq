@@ -1,0 +1,20 @@
+# ReferralIQ theme. Public Sans is the U.S. Web Design System typeface, built for
+# plain, legible public-service interfaces; it falls back to the system sans if offline.
+[theme]
+base = "light"
+primaryColor = "#0E7C7B"
+backgroundColor = "#F4F6F8"
+secondaryBackgroundColor = "#E9EEF2"
+textColor = "#102A43"
+borderColor = "#D3DCE4"
+font = "'Public Sans':https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap, sans-serif"
+
+[server]
+# Only reachable from this machine.
+address = "localhost"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
