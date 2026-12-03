@@ -41,7 +41,7 @@ Live tests that call Gemini: `pytest -m live`. They always make fresh requests (
 
 ## Demo video
 
-> **PLACEHOLDER: the demo video link will be added here before submission.** (A 90-second to 2-minute walkthrough of the tool working.)
+[Watch the demo on YouTube](https://youtu.be/vrGmy6xKGu8): a 90-second to 2-minute walkthrough of the tool working and how it works.
 
 ## How it works
 
