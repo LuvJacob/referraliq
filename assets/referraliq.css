@@ -15,16 +15,28 @@
 
 /* Page frame */
 [data-testid="stHeader"] { background: transparent; }
-.block-container { padding-top: 1.5rem; max-width: 1280px; }
+.block-container { max-width: 1280px; }
 h1, h2, h3, h4 { color: var(--ink); letter-spacing: -0.01em; }
 p, li { line-height: 1.55; }
 
-/* Top navigation bar (one Streamlit container, keyed riq_nav) */
-.st-key-riq_nav { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
-  padding: .35rem .9rem; margin-bottom: 1.1rem; gap: .25rem !important; }
-.st-key-riq_nav .riq-word { margin-right: 1.25rem; }
+/* Top navigation bar (one Streamlit container, keyed riq_nav): fixed, edge to edge.
+   left/right: 0 instead of 100vw, so a vertical scrollbar never causes horizontal overflow. */
+.st-key-riq_nav { position: fixed; top: 0; left: 0; right: 0; width: auto !important; z-index: 999989;
+  min-height: 3.5rem; box-sizing: border-box; background: var(--surface); border-bottom: 1px solid var(--rule);
+  padding: .4rem 4.5rem .4rem clamp(1rem, 3vw, 2.5rem); flex-wrap: wrap; align-items: center !important;
+  justify-content: flex-end !important; gap: .25rem !important; }
+.st-key-riq_nav > div { width: auto !important; flex: 0 0 auto; }
+.st-key-riq_nav > div:first-child { margin-right: auto; display: flex; align-items: center;
+  height: auto !important; min-height: 2.5rem; }   /* logo left, items pushed right */
+.st-key-riq_nav [data-testid="stMarkdown"], .st-key-riq_nav [data-testid="stMarkdownContainer"],
+.st-key-riq_nav [data-testid="stMarkdownContainer"] p, .st-key-riq_nav .riq-word { margin: 0 !important; }
 .st-key-riq_nav button { color: var(--ink-muted); border-radius: 4px; padding: .35rem .7rem; }
 .st-key-riq_nav button:hover { color: var(--ink); background: var(--canvas); }
+/* Streamlit's own toolbar (app menu, running indicator) stays above the bar, top right, clickable;
+   the rest of its transparent header lets clicks through to the nav. */
+[data-testid="stHeader"] { pointer-events: none; }
+[data-testid="stHeader"] [data-testid="stToolbar"], [data-testid="stHeader"] [data-testid="stStatusWidget"] { pointer-events: auto; }
+.block-container { padding-top: 3.5rem; }
 .riq-word { font-size: 1.45rem; font-weight: 700; color: var(--ink); letter-spacing: -0.02em; line-height: 1; }
 .riq-word span { color: var(--teal); }
 
@@ -158,7 +170,13 @@ button:focus-visible, [role="tab"]:focus-visible, summary:focus-visible { outlin
   .riq-decision { grid-template-columns: 1fr; }
   .riq-decision > div { border-left: 0; border-top: 1px solid var(--rule); }
   .riq-route { grid-template-columns: 1fr; }
-  .st-key-riq_nav .riq-word { margin-right: .5rem; }
+  .st-key-riq_nav { padding-right: 1rem; }
+  .block-container { padding-top: 5.5rem; }
+}
+@media (max-width: 480px) {
+  .st-key-riq_nav { padding-left: .75rem; padding-right: .5rem; gap: 0 !important; }
+  .st-key-riq_nav .riq-word { font-size: 1.2rem; }
+  .st-key-riq_nav button { padding: .3rem .45rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
