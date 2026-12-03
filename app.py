@@ -63,14 +63,69 @@ state = st.session_state
 state.setdefault("referrals", {})     # id -> Referral
 state.setdefault("selected", None)    # id of the referral open in the detail panel
 state.setdefault("uploader_key", 0)   # bumping this empties the file uploader
+# Navigation lives in session state, so switching views is only a rerun: results stay in
+# memory and no PDF is analyzed again. View is "home", "packets" or a destination id.
+state.setdefault("view", "home")
+state.setdefault("came_from", None)   # view to return to after opening an assessment elsewhere
+state.setdefault("nav_seq", 0)        # a new Clinics-menu key after each choice draws the menu closed
 
-st.markdown(
-    '<div class="riq-mast"><div class="riq-word">Referral<span>IQ</span></div>'
-    '<div class="riq-sub">Intelligent referral triage</div>'
-    '<div class="riq-notice">Prototype for synthetic data only. Not for real patient information '
-    'or clinical use. Every result needs review by qualified clinical staff.</div></div>',
-    unsafe_allow_html=True,
-)
+# Destinations in the order the Clinics menu lists them: (id, name, subtitle)
+CLINICS = [("blue", "Blue Clinic", "Cardiology"), ("red", "Red Clinic", "Orthopedics"),
+           ("green", "Green Clinic", "Neurology"), ("ed", "Emergency Department", None),
+           ("referrer", "Back to Referring Provider", "Other Specialties")]
+CLINIC_NAME = {d: f"{name} — {sub}" if sub else name for d, name, sub in CLINICS}
+PRIORITY_TEXT = {**URGENCY_TEXT, "undetermined": "Manual triage required"}
+
+
+# ---------------------------------------------------------------- navigation
+
+def go(view: str) -> None:
+    """Button callback: change view before the rerun draws the page."""
+    state.view, state.came_from = view, None
+    state.nav_seq += 1  # close the Clinics menu after a choice
+
+
+def open_assessment(ref_id: str) -> None:
+    """Open one referral's full assessment on Home, remembering where the user came from."""
+    state.came_from = state.view if state.view != "home" else None
+    state.selected, state.view = ref_id, "home"
+    state.nav_seq += 1
+
+
+def routed_to(dest: str) -> list[Referral]:
+    return [ref for ref in state.referrals.values()
+            if any(d.destination == dest for d in ref.result.destinations)]
+
+
+def nav_bar() -> None:
+    view = state.view
+    with st.container(key="riq_nav", horizontal=True, vertical_alignment="center", gap="small"):
+        st.markdown('<div class="riq-word">Referral<span>IQ</span></div>', unsafe_allow_html=True)
+        st.button("Home", key="nav_home", type="tertiary", on_click=go, args=("home",))
+        st.button(f"Packets ({len(state.referrals)})", key="nav_packets", type="tertiary",
+                  on_click=go, args=("packets",))
+        clinic_label = "Clinics" + (f": {dict((d, n) for d, n, _ in CLINICS)[view]}" if view in CLINIC_NAME else "")
+        with st.container(key="nav_clinics"), st.popover(clinic_label, key=f"clinics_menu_{state.nav_seq}",
+                                                          type="tertiary"):
+            st.caption("Patients routed in this session")
+            for dest, _, _ in CLINICS:
+                n = len(routed_to(dest))
+                st.button(f"{CLINIC_NAME[dest]}  ·  {n} patient{'s' if n != 1 else ''}", key=f"nav_{dest}",
+                          type="tertiary", on_click=go, args=(dest,), width="stretch")
+    # Active-page indicator: underline the current item (the Clinics menu for any clinic queue).
+    active = "nav_clinics" if view in CLINIC_NAME else f"nav_{view}"
+    st.markdown(f"<style>.st-key-{active} button {{ color: var(--ink) !important; "
+                f"box-shadow: inset 0 -3px 0 var(--teal); font-weight: 600; }}"
+                f".st-key-nav_{view} button {{ background: var(--teal-soft) !important; font-weight: 600; }}</style>",
+                unsafe_allow_html=True)
+
+
+def footer() -> None:
+    st.markdown('<div class="riq-footer" role="contentinfo">Clinical decision-support prototype · '
+                'Synthetic data only · Clinician oversight required</div>', unsafe_allow_html=True)
+
+
+nav_bar()
 
 
 # ---------------------------------------------------------------- processing
@@ -186,7 +241,7 @@ def queue_item(ref: Referral) -> None:
         unsafe_allow_html=True)
     if button.button("Viewing" if selected else "Open", key=f"open_{ref.id}", disabled=bool(selected),
                      width="stretch"):
-        state.selected = ref.id
+        state.selected, state.came_from = ref.id, None
         st.rerun()
 
 
@@ -212,6 +267,9 @@ def dashboard() -> None:
         with st.expander("Read the triage rubric"):
             st.markdown(RUBRIC_TEXT)
     with right:
+        if state.came_from in ("packets", *CLINIC_NAME):
+            back = "Packets" if state.came_from == "packets" else f"{CLINIC_NAME[state.came_from]} queue"
+            st.button(f"← Back to {back}", key="back", type="tertiary", on_click=go, args=(state.came_from,))
         detail(state.referrals[state.selected])
 
 
@@ -388,9 +446,140 @@ def pages_tab(ref: Referral, excluded: list[int]) -> None:
     st.text(packet.pages[number - 1].text or "[No text layer on this page]")
 
 
+# ---------------------------------------------------------------- packets page
+
+def short_dest(d) -> str:
+    return DESTINATION_LABELS[d.destination].split(" (")[0]
+
+
+def needs_review(r: TriageResult) -> bool:
+    return bool(r.review_reasons) or r.assessment_status != "complete"
+
+
+def empty_session_note() -> None:
+    st.info("No referral packets have been analyzed in this session yet. Upload them on Home.")
+    st.button("Go to Home", type="primary", on_click=go, args=("home",))
+
+
+def packets_page() -> None:
+    st.markdown("#### Referral packets in this session")
+    if not state.referrals:
+        empty_session_note()
+        return
+    st.caption("Every packet uploaded since this session started, in work-queue order. Results stay in memory "
+               "until you clear the session or close the tab; opening an assessment never re-analyzes the PDF.")
+    widths = [0.15, 0.15, 0.1, 0.12, 0.22, 0.12, 0.14]
+    head = st.columns(widths, vertical_alignment="center")
+    for col, text in zip(head, ["File", "Patient", "Status", "Urgency", "Recommended destinations",
+                                "Completeness", ""]):
+        col.markdown(f'<div class="riq-th">{text}</div>', unsafe_allow_html=True)
+    for ref in queue():
+        r = ref.result
+        failed = r.assessment_status == "failed"
+        with st.container(key=f"pk_{ref.id}"):
+            cols = st.columns(widths, vertical_alignment="center")
+            cols[0].markdown(f'<div class="riq-cell file">{esc(ref.filename)}</div>', unsafe_allow_html=True)
+            cols[1].markdown(f'<div class="riq-cell">{esc(r.patient_name) or "Not identified"}</div>',
+                             unsafe_allow_html=True)
+            cols[2].markdown(f'<div class="riq-cell">{"Failed" if failed else "Analyzed"}</div>',
+                             unsafe_allow_html=True)
+            cols[3].markdown(badge(r.overall_urgency, PRIORITY_TEXT[r.overall_urgency]
+                                   if r.overall_urgency == "undetermined" else URGENCY_TEXT[r.overall_urgency]),
+                             unsafe_allow_html=True)
+            dests = "<br>".join(f"{esc(short_dest(d))} <span class='riq-muted'>({esc(d.urgency)}"
+                                f"{', after ED' if d.relation == 'follow_up' else ''})</span>"
+                                for d in r.destinations) or "<span class='riq-muted'>None supported</span>"
+            cols[4].markdown(f'<div class="riq-cell">{dests}</div>', unsafe_allow_html=True)
+            cols[5].markdown(badge(r.assessment_status, STATUS_TEXT[r.assessment_status]), unsafe_allow_html=True)
+            cols[6].button("Open assessment", key=f"pk_open_{ref.id}", on_click=open_assessment, args=(ref.id,),
+                           width="stretch")
+
+
+# ---------------------------------------------------------------- clinic queues
+
+def dest_priority(r: TriageResult, d) -> str:
+    """Priority of a patient in ONE destination's queue: that destination's own urgency, except that a
+    non-emergent referral from an undetermined (incomplete or failed) assessment needs manual triage."""
+    if d.urgency == "emergent":
+        return "emergent"
+    return "undetermined" if r.overall_urgency == "undetermined" else d.urgency
+
+
+def relation_text(r: TriageResult, d) -> str:
+    if d.relation == "emergency":
+        return "Emergency evaluation"
+    if d.relation == "follow_up":
+        return "Follow-up after emergency evaluation"
+    if d.destination == "referrer":
+        return "Return to referring provider"
+    has_ed = any(x.destination == "ed" for x in r.destinations)
+    return "Independent referral, separate from the ED visit" if has_ed else "Independent referral"
+
+
+def dest_action(r: TriageResult, d) -> str:
+    """Recommended action for this destination, worded like the assessment's action plan."""
+    if dest_priority(r, d) == "undetermined":
+        return (f"Manual triage: a clinician reviews the incomplete assessment before scheduling "
+                f"(proposed urgency {d.urgency}).")
+    if d.relation == "emergency":
+        return "Send to the emergency department now: emergency evaluation comes first."
+    if d.destination == "referrer":
+        return (f"Return to referring provider with recommendation: refer to "
+                f"{d.suggested_specialty or 'an appropriate specialty'} ({d.urgency}).")
+    if d.relation == "follow_up":
+        return f"Schedule {d.urgency} follow-up only after emergency evaluation is complete."
+    return f"Schedule this referral: {d.urgency}."
+
+
+def clinic_page(dest: str) -> None:
+    rows = []
+    for ref in state.referrals.values():
+        for d in ref.result.destinations:
+            if d.destination == dest:
+                rows.append((ref, d))
+    rows.sort(key=lambda x: (QUEUE_ORDER[dest_priority(x[0].result, x[1])], -len(x[0].result.review_reasons),
+                             x[0].filename))
+    n = len(rows)
+    st.markdown(f'<div class="riq-clinic k-{dest}"><h3>{esc(CLINIC_NAME[dest])}</h3>'
+                f'<span>{n} patient{"s" if n != 1 else ""} routed in this session</span></div>',
+                unsafe_allow_html=True)
+    if not state.referrals:
+        empty_session_note()
+        return
+    st.caption("Ordered by clinical priority for this destination: emergent, manual triage required, urgent, "
+               "routine. Urgency shown is this destination's own, not the patient's overall urgency.")
+    if not rows:
+        st.info("No patients in this session are routed here.")
+        return
+    for ref, d in rows:
+        r = ref.result
+        prio = dest_priority(r, d)
+        why = " ".join(x.strip() for x in d.rationale)
+        card, button = st.columns([0.8, 0.2], vertical_alignment="center")
+        card.markdown(
+            f'<div class="riq-tag u-{prio}"><div class="line">'
+            f'<span class="who">{esc(r.patient_name) or "Patient not identified"}</span>'
+            f'<span>{badge(prio, PRIORITY_TEXT[prio])} {badge(r.assessment_status, STATUS_TEXT[r.assessment_status])}'
+            f'</span></div>'
+            f'<div class="riq-rel r-{d.relation}">{esc(relation_text(r, d))}</div>'
+            f'<div class="meta"><b>Referral reason:</b> {esc(r.referral_reason) or "not stated"}</div>'
+            f'<div class="meta"><b>Why here:</b> {esc(why) or "see assessment"}</div>'
+            f'<div class="meta"><b>Recommended action:</b> {esc(dest_action(r, d))}</div>'
+            f'<div class="meta"><b>Additional clinician review:</b> '
+            f'{"Required" if needs_review(r) else "Not triggered"} · {esc(ref.filename)}</div></div>',
+            unsafe_allow_html=True)
+        button.button("Inspect assessment", key=f"cl_open_{dest}_{ref.id}", on_click=open_assessment,
+                      args=(ref.id,), width="stretch")
+
+
 # ---------------------------------------------------------------- page
 
-if state.referrals:
+if state.view == "packets":
+    packets_page()
+elif state.view in CLINIC_NAME:
+    clinic_page(state.view)
+elif state.referrals:
     dashboard()
 else:
     upload_screen()
+footer()

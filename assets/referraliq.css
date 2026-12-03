@@ -19,14 +19,55 @@
 h1, h2, h3, h4 { color: var(--ink); letter-spacing: -0.01em; }
 p, li { line-height: 1.55; }
 
-/* Masthead */
-.riq-mast { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap;
-  padding-bottom: .9rem; border-bottom: 2px solid var(--ink); margin-bottom: 1rem; }
-.riq-word { font-size: 1.9rem; font-weight: 700; color: var(--ink); letter-spacing: -0.02em; }
+/* Top navigation bar (one Streamlit container, keyed riq_nav) */
+.st-key-riq_nav { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+  padding: .35rem .9rem; margin-bottom: 1.1rem; gap: .25rem !important; }
+.st-key-riq_nav .riq-word { margin-right: 1.25rem; }
+.st-key-riq_nav button { color: var(--ink-muted); border-radius: 4px; padding: .35rem .7rem; }
+.st-key-riq_nav button:hover { color: var(--ink); background: var(--canvas); }
+.riq-word { font-size: 1.45rem; font-weight: 700; color: var(--ink); letter-spacing: -0.02em; line-height: 1; }
 .riq-word span { color: var(--teal); }
-.riq-sub { color: var(--ink-muted); font-size: 1rem; }
-.riq-notice { margin-left: auto; font-size: .82rem; color: var(--ink-muted);
-  border: 1px solid var(--rule); border-radius: 4px; padding: .2rem .55rem; background: var(--surface); }
+
+/* Clinic identity colours: used only for small markers, never for urgency */
+:root { --k-blue: #1D4ED8; --k-red: #DC2626; --k-green: #15803D; --k-ed: #7F1D1D; --k-referrer: #667085; }
+[class*="st-key-nav_"] button p::before { content: ""; }
+.st-key-nav_blue button p::before, .st-key-nav_red button p::before, .st-key-nav_green button p::before,
+.st-key-nav_ed button p::before, .st-key-nav_referrer button p::before {
+  display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .55rem; vertical-align: -1px; }
+.st-key-nav_blue button p::before { background: var(--k-blue); }
+.st-key-nav_red button p::before { background: var(--k-red); }
+.st-key-nav_green button p::before { background: var(--k-green); }
+.st-key-nav_ed button p::before { background: var(--k-ed); }
+.st-key-nav_referrer button p::before { background: var(--k-referrer); }
+[data-testid="stPopoverBody"] button { justify-content: flex-start; color: var(--ink); }
+[data-testid="stPopoverBody"] button > div { justify-content: flex-start; width: 100%; text-align: left; }
+
+/* Clinic queue header */
+.riq-clinic { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; border-left: 8px solid var(--k-referrer);
+  padding: .2rem 0 .2rem .8rem; margin-bottom: .4rem; }
+.riq-clinic h3 { margin: 0; padding: 0; }
+.riq-clinic span { color: var(--ink-muted); }
+.riq-clinic.k-blue { border-left-color: var(--k-blue); }
+.riq-clinic.k-red { border-left-color: var(--k-red); }
+.riq-clinic.k-green { border-left-color: var(--k-green); }
+.riq-clinic.k-ed { border-left-color: var(--k-ed); }
+
+/* How a destination relates to the emergency visit */
+.riq-rel { display: inline-block; font-size: .8rem; font-weight: 600; color: var(--ink); background: var(--canvas);
+  border: 1px solid var(--rule); border-radius: 4px; padding: .05rem .45rem; margin: .3rem 0 .2rem; }
+.riq-rel.r-follow_up, .riq-rel.r-emergency { border-color: var(--emergent); color: var(--emergent); background: var(--emergent-bg); }
+
+/* Packets table */
+.riq-th { font-size: .8rem; font-weight: 600; color: var(--ink-muted); text-transform: uppercase; letter-spacing: .03em; }
+.riq-cell { font-size: .92rem; color: var(--ink); overflow-wrap: anywhere; }
+.riq-cell.file { font-weight: 600; }
+.riq-muted { color: var(--ink-muted); font-size: .85rem; }
+[class*="st-key-pk_"]:not([class*="st-key-pk_open"]) { border-top: 1px solid var(--rule); padding-top: .45rem; }
+
+/* Compact safety footer on every page */
+.riq-footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 99; text-align: center; font-size: .82rem;
+  color: var(--ink); background: var(--surface); border-top: 1px solid var(--rule); padding: .4rem 1rem; }
+.block-container { padding-bottom: 4rem; }
 
 /* Intro copy on the upload screen */
 .riq-lede { font-size: 1.15rem; color: var(--ink); max-width: 62ch; margin: .25rem 0 1rem; }
@@ -59,6 +100,7 @@ p, li { line-height: 1.55; }
 .riq-tag.selected { border-top-color: var(--teal); border-right-color: var(--teal); border-bottom-color: var(--teal); box-shadow: 0 0 0 2px var(--teal-soft); }
 .riq-tag .who { font-weight: 600; color: var(--ink); }
 .riq-tag .meta { font-size: .82rem; color: var(--ink-muted); margin-top: .1rem; }
+.riq-tag .meta b { color: var(--ink); font-weight: 600; }
 .riq-tag .line { display: flex; justify-content: space-between; gap: .5rem; align-items: center; }
 
 /* Badges: urgency and completeness are always shown as two separate badges */
@@ -116,7 +158,7 @@ button:focus-visible, [role="tab"]:focus-visible, summary:focus-visible { outlin
   .riq-decision { grid-template-columns: 1fr; }
   .riq-decision > div { border-left: 0; border-top: 1px solid var(--rule); }
   .riq-route { grid-template-columns: 1fr; }
-  .riq-notice { margin-left: 0; }
+  .st-key-riq_nav .riq-word { margin-right: .5rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
