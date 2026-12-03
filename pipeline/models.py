@@ -62,7 +62,10 @@ class Fact(BaseModel):
     assertion: Literal["present", "absent", "uncertain"]
     temporality: Literal["current", "recent", "historical"]
     status: Literal["ongoing", "resolved", "unknown"]
-    event_date: Optional[str] = Field(default=None, description="Absolute date YYYY-MM-DD if determinable, else null")
+    event_date: Optional[str] = Field(
+        default=None,
+        description="Date at the precision documented: YYYY-MM-DD, YYYY-MM or YYYY. Never invent a month or day. Null if unknown",
+    )
     date_text: Optional[str] = Field(default=None, description="Original date wording, e.g. 'last Friday'")
     source_type: Literal[
         "clinician_note", "nurse_or_phone_note", "patient_reported", "lab", "imaging", "ecg", "list", "letter", "other"
@@ -74,7 +77,9 @@ class RedFlagAssessment(BaseModel):
     rf_id: RedFlagId
     state: Literal["present", "absent", "not_documented", "uncertain"]
     fact_ids: list[str] = Field(default_factory=list, description="Ids of facts supporting this state")
-    onset_date: Optional[str] = Field(default=None, description="YYYY-MM-DD of the most recent episode, or null")
+    onset_date: Optional[str] = Field(
+        default=None, description="Most recent episode at the precision documented (YYYY-MM-DD, YYYY-MM or YYYY), or null"
+    )
     ongoing: Literal["yes", "no", "unknown"] = "unknown"
     note: str = ""
 
@@ -86,6 +91,11 @@ class Problem(BaseModel):
     rationale: str
     fact_ids: list[str] = Field(default_factory=list)
     suggested_specialty: Optional[str] = Field(default=None, description="Only for destination 'referrer'")
+    relevant_red_flags: list[RedFlagId] = Field(
+        default_factory=list,
+        description="Red-flag categories that must be addressed before THIS presenting problem can be scheduled safely, "
+                    "judged from the clinical problem itself, not from the destination clinic",
+    )
 
 
 class LLMFlag(BaseModel):
@@ -143,6 +153,9 @@ class DestinationDecision(BaseModel):
     rationale: list[str] = Field(default_factory=list)
     fact_ids: list[str] = Field(default_factory=list)
     source: str = "model"  # "model" or "rule"
+    # "emergency" = the ED itself; "follow_up" = specialty care after an emergency finding;
+    # "independent" = a separate referral for its own problem.
+    relation: Literal["emergency", "follow_up", "independent"] = "independent"
     suggested_specialty: Optional[str] = None
 
 
@@ -168,6 +181,7 @@ class TriageResult(BaseModel):
     incomplete_reasons: list[str] = Field(default_factory=list)
     overall_urgency: Literal["emergent", "urgent", "routine", "undetermined"]
     next_step: str
+    action_plan: list[str] = Field(default_factory=list)  # every destination, in order of precedence
     patient_name: Optional[str] = None
     patient_dob: Optional[str] = None
     patient_confirmed: bool = False

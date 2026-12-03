@@ -178,3 +178,85 @@ def test_supporting_risk_evidence_does_not_set_episode_timing():
     r = triage(packet, ex)
     # The episode was 40 days ago and resolved: not ED, even though the ECG is recent and "ongoing".
     assert "ed" not in {d.destination for d in r.destinations}
+
+
+# ---------------------------------------------------------------- reliability pass
+
+NEUROPATHY_BODY = ("Intermittent tingling in three fingers of one hand at night for six months. "
+                   "No sudden onset, facial droop, speech changes, or limb weakness.")
+
+
+def _neuro_extraction(relevant):
+    p = problem("green", "routine", ["F1"], "chronic peripheral neuropathy")
+    p.relevant_red_flags = relevant
+    flags = [r_ for r_ in all_absent_except() if r_.rf_id not in ("RF2", "RF6")]
+    flags += [rf("RF2", "absent", ["F2"]), rf("RF6", "not_documented")]
+    return extraction(facts=[NEGATIVE_FACT, fact("F1", 2, "Intermittent tingling in three fingers"),
+                             fact("F2", 2, "No sudden onset, facial droop, speech changes, or limb weakness",
+                                  assertion="absent")],
+                      red_flags=flags, problems=[p])
+
+
+def test_relevance_follows_the_presenting_problem():
+    # A neuropathy problem whose relevant categories are RF2 only does not need a headache (RF6) assessment.
+    r = triage(_packet(NEUROPATHY_BODY), _neuro_extraction(["RF2"]))
+    assert not any(x.startswith("RF6") for x in r.review_reasons)
+    assert r.next_step.startswith("Schedule")
+
+
+def test_relevance_falls_back_to_clinic_defaults_when_not_stated():
+    r = triage(_packet(NEUROPATHY_BODY), _neuro_extraction([]))
+    assert any(x.startswith("RF6") and "not documented" in x for x in r.review_reasons)
+
+
+def test_problem_relevant_red_flag_not_documented_still_triggers_review():
+    r = triage(_packet(NEUROPATHY_BODY), _neuro_extraction(["RF2", "RF6"]))
+    assert any(x.startswith("RF6") for x in r.review_reasons)
+
+
+def test_uncertain_red_flag_still_triggers_review_regardless_of_relevance():
+    ex = _neuro_extraction(["RF2"])
+    ex.red_flags = [r_ if r_.rf_id != "RF7" else rf("RF7", "uncertain") for r_ in ex.red_flags]
+    r = triage(_packet(NEUROPATHY_BODY), ex)
+    assert any(x.startswith("RF7") and "uncertain" in x for x in r.review_reasons)
+
+
+def test_follow_up_and_independent_destinations_are_labelled_and_planned():
+    packet = _packet(TIA_BODY, KNEE_BODY)
+    f1 = fact("F1", 2, "her speech was slurred", status="resolved", event_date="2026-11-09")
+    f2 = fact("F2", 3, "Severe right knee osteoarthritis")
+    ex = extraction(facts=[NEGATIVE_FACT, f1, f2], red_flags=all_absent_except(rf("RF2", "present", ["F1"], ongoing="no")),
+                    problems=[problem("red", "routine", ["F2"])])
+    r = triage(packet, ex)
+    relation = {d.destination: d.relation for d in r.destinations}
+    assert relation == {"ed": "emergency", "green": "follow_up", "red": "independent"}
+    assert r.next_step.startswith("Send to ED now")
+    assert r.action_plan[0].startswith("Emergency department now")
+    assert any("After emergency evaluation: Green Clinic" in x for x in r.action_plan)
+    assert any(x.startswith("Separate referral: Red Clinic") for x in r.action_plan)
+
+
+def test_action_plan_keeps_return_to_referrer_visible():
+    packet = _packet("Brief palpitations several times per week; ECG sinus rhythm.",
+                     "Upper abdominal discomfort after meals for three months.")
+    ref = problem("referrer", "routine", ["F2"], "dyspepsia")
+    ref.suggested_specialty = "gastroenterology"
+    ex = extraction(facts=[NEGATIVE_FACT, fact("F1", 2, "Brief palpitations several times per week"),
+                           fact("F2", 3, "Upper abdominal discomfort after meals")],
+                    red_flags=all_absent_except(), problems=[problem("blue", "routine", ["F1"]), ref])
+    r = triage(packet, ex)
+    assert "Refer: Blue Clinic (Cardiology) (routine)." in r.action_plan
+    assert "Return to referring provider with recommendation: refer to gastroenterology (routine)." in r.action_plan
+
+
+def test_year_only_onset_is_not_invented_and_timed_conservatively():
+    # An episode dated only "2026" (the packet year) could have been yesterday: still within the window.
+    packet = _packet(TIA_BODY)
+    ex = extraction(facts=[NEGATIVE_FACT, fact("F1", 2, "her speech was slurred", event_date="2026", status="resolved")],
+                    red_flags=all_absent_except(rf("RF2", "present", ["F1"], ongoing="no")))
+    assert triage(packet, ex).overall_urgency == "emergent"
+    # An episode dated only "2024" is outside the window even at its latest possible day.
+    ex = extraction(facts=[NEGATIVE_FACT, fact("F1", 2, "her speech was slurred", event_date="2024", status="resolved",
+                                               temporality="historical")],
+                    red_flags=all_absent_except(rf("RF2", "present", ["F1"], ongoing="no")))
+    assert "ed" not in {d.destination for d in triage(packet, ex).destinations}

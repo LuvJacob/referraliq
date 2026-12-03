@@ -141,3 +141,33 @@ def test_matching_dob_but_different_name_is_not_a_match():
 def test_page_naming_our_patient_and_another_is_not_excluded():
     header = "PATIENT: Jane Doe\nNAME: Robert Klein (spouse)\n"
     assert _identity_with_page3(header) != "mismatch"
+
+
+# ---------------------------------------------------------------- negation and dates
+
+def _conflict(quote: str) -> bool:
+    packet = make_packet([quote + " Additional routine text to make the page readable.", BODY])
+    ex = extraction(facts=[fact("F1", 1, quote, assertion="present")])
+    identity, _ = check_identity(packet, ex)
+    return verify_facts(packet, ex, identity)[0].interpretation_conflict
+
+
+def test_statements_about_missing_documentation_are_not_negation_conflicts():
+    assert not _conflict("No subsequent assessment is enclosed.")
+    assert not _conflict("No emergency assessment documented.")
+    assert not _conflict("No imaging report attached.")
+
+
+def test_clinical_negations_are_still_conflicts():
+    assert _conflict("No chest pain at rest.")
+    assert _conflict("No fever reported.")
+    assert _conflict("No weakness documented.")
+    assert _conflict("Denies slurred speech.")
+
+
+def test_year_only_date_is_never_expanded():
+    from pipeline.verify import preserve_date_precision
+    assert preserve_date_precision(fact("F", 1, "q", event_date="2024-01-01", date_text="2024")).event_date == "2024"
+    assert preserve_date_precision(fact("F", 1, "q", event_date="2024-03-01", date_text="March 2024")).event_date == "2024-03"
+    assert preserve_date_precision(fact("F", 1, "q", event_date="2024-05-03", date_text="May 3, 2024")).event_date == "2024-05-03"
+    assert preserve_date_precision(fact("F", 1, "q", event_date="2026-11-06", date_text="last Friday")).event_date == "2026-11-06"

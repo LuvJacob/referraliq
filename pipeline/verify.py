@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .models import IdentityStatus, LLMExtraction, RedFlagAssessment, TripwireHit, VerifiedFact
+from .models import Fact, IdentityStatus, LLMExtraction, RedFlagAssessment, TripwireHit, VerifiedFact
 from .pdf_reader import Packet
 
 CONTEXT_CHARS = 200
@@ -22,6 +22,17 @@ NEGATION_CUE = re.compile(r"\b(no|not|denies|denied|without|negative for|absence
 # A quote that IS a negative statement ("No chest pain at rest", "Denies weakness").
 # Negation words inside a positive statement ("hives without wheezing") are not conflicts.
 NEGATED_STATEMENT = re.compile(r"^\W*(no|not|denies|denied|without|negative for|absence of|never)\b", re.IGNORECASE)
+# A negated statement about missing DOCUMENTATION, not about the patient ("No subsequent assessment is
+# enclosed", "No emergency assessment documented"). It needs both a record-type noun and a documentation
+# verb, so clinical negatives such as "No chest pain at rest" or "No fever reported" still count as conflicts.
+DOCUMENTATION_GAP = re.compile(
+    r"^\W*(no|not|without)\s+(?:[\w-]+\s+){0,3}?"
+    r"(assessments?|evaluations?|notes?|records?|reports?|documentation|paperwork|results?|letters?|"
+    r"follow-?up|work-?up|imaging|labs?|cop(?:y|ies)|forms?)\b"
+    r".*\b(enclosed|documented|attached|available|included|provided|received|on file|recorded|obtained|"
+    r"completed|performed|in (?:the )?(?:packet|chart|record))\b",
+    re.IGNORECASE,
+)
 
 # ---------------------------------------------------------------------------
 # Text normalization
@@ -181,12 +192,42 @@ def check_identity(packet: Packet, extraction: LLMExtraction) -> tuple[dict[int,
 # ---------------------------------------------------------------------------
 
 
+_YEAR_ONLY = re.compile(r"^\D*((?:19|20)\d{2})\D*$")
+_MONTH_YEAR = re.compile(
+    r"^\D*?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+((?:19|20)\d{2})"
+    r"|(\d{1,2})/((?:19|20)\d{2})|((?:19|20)\d{2})-(\d{2}))\D*$",
+    re.IGNORECASE,
+)
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+def preserve_date_precision(fact: Fact) -> Fact:
+    """Undo invented precision. If the original wording gives only a year (or a month and year) but the
+    model returned a full date, keep only what was documented: "2024" stays "2024", never "2024-01-01"."""
+    if not fact.event_date or len(fact.event_date) != 10 or not fact.date_text:
+        return fact
+    text = fact.date_text.strip()
+    if m := _MONTH_YEAR.match(text):  # checked first: "March 2024" is a month, not just a year
+        if m.group(1):
+            year, month = m.group(2), _MONTHS.index(m.group(1).lower()[:3]) + 1
+        elif m.group(3):
+            year, month = m.group(4), int(m.group(3))
+        else:
+            year, month = m.group(5), int(m.group(6))
+        partial = f"{year}-{int(month):02d}"
+        return fact.model_copy(update={"event_date": partial}) if fact.event_date.startswith(partial) else fact
+    if (m := _YEAR_ONLY.match(text)) and fact.event_date.startswith(m.group(1)):
+        return fact.model_copy(update={"event_date": m.group(1)})
+    return fact
+
+
 def verify_facts(packet: Packet, extraction: LLMExtraction, identity: dict[int, IdentityStatus]) -> list[VerifiedFact]:
     """Check every quote against the real page text (RUBRIC C7)."""
     page_by_number = {p.number: p for p in packet.pages}
     results: list[VerifiedFact] = []
 
     for fact in extraction.facts:
+        fact = preserve_date_precision(fact)
         cited = page_by_number.get(fact.page)
         context = find_quote(fact.quote, cited.text) if cited else None
 
@@ -214,7 +255,8 @@ def verify_facts(packet: Packet, extraction: LLMExtraction, identity: dict[int, 
             verified_page=verified_page,
             context=context or "",
             identity=identity.get(page_for_identity, "unverified"),
-            interpretation_conflict=fact.assertion == "present" and bool(NEGATED_STATEMENT.match(fact.quote)),
+            interpretation_conflict=(fact.assertion == "present" and bool(NEGATED_STATEMENT.match(fact.quote))
+                                     and not DOCUMENTATION_GAP.match(fact.quote)),
         ))
     return results
 

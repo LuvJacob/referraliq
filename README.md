@@ -83,18 +83,19 @@ The tool uses it in two ways:
 
 ## How the tool decides
 
-1. **Red-flag checklist.** The model must give a state for all nine categories (present / absent / not documented / uncertain). "Not documented" is never treated as negative, and an "absent" claim needs its own verified quote.
+1. **Red-flag checklist.** The model must give a state for all nine categories (present / absent / not documented / uncertain). "Not documented" is never treated as negative, and an "absent" claim needs its own verified quote. A category that is not documented triggers clinician review when it is relevant to the *presenting problem* (the model lists relevant categories per problem; if it lists none, the clinic's conservative default set is used). An "uncertain" category always triggers review.
 2. **Safety floor.** A verified red flag within its time window adds the **Emergency department (emergent)** plus a specialty follow-up. Outside the window but unresolved → urgent with prompt clinician review. Old findings are never assumed safe. Unknown date → treated as recent.
 3. **Revalidation.** Each model-proposed destination is kept only if at least one of its supporting facts survived quote verification and identity checks. Otherwise it's shown struck through as invalidated, and review is triggered.
 4. **Combine.** Overall urgency is the highest destination urgency. The referrer's urgency can raise it, never lower it.
-5. **Next step**, in order of precedence: Send to ED now → Immediate clinician review (unverified emergency) → Clinician review → Hold for missing information → Return to referring provider → Schedule.
+5. **Next step**, in order of precedence: Send to ED now → Immediate clinician review (unverified emergency) → Clinician review → Hold for missing information → Return to referring provider → Schedule. Below it, an **action plan** lists every destination: emergency evaluation first, then follow-up linked to the emergency finding ("After emergency evaluation"), then separate referrals and return-to-referrer recommendations, so no secondary destination is hidden.
 
 ## Evidence and uncertainty
 
 - **Citations.** The model must give a page and a short verbatim quote. Code normalizes whitespace, hyphens and quote characters and checks the quote against that page. If it's found on exactly one other page of the same patient, the citation is corrected and flagged. Several matches → "ambiguous"; none → "unverified". The context shown next to each quote is taken from the PDF, not the model.
 - **Patient identity.** Each page is *match*, *mismatch* or *unverified*. Pages printing a conflicting DOB are excluded from the decision and flagged as a privacy issue. A page with no DOB is also excluded when its labelled patient-name field names a clearly different person (at least two name parts, none shared with the patient). Ambiguous names, such as a shared first name or a single surname, are kept as *unverified* rather than excluded. Pages with no identifiers are kept but marked.
-- **Timing.** The packet reference date is shown at the top. Facts are labeled current / recent / historical and ongoing / resolved.
+- **Timing.** The packet reference date is shown at the top. Facts are labeled current / recent / historical and ongoing / resolved. Dates keep the precision the document gives (`2024`, `2024-03` or a full date); code removes any month or day the model added to a year-only or month-only date. For red-flag timing, a partial date is read as its latest possible day (capped at the packet date), the safe-side assumption.
 - **Completeness is separate from urgency.** Unreadable pages, missing pages (cover says N, PDF has fewer) or an unconfirmed patient make the assessment *incomplete*. An incomplete packet with a verified emergency still shows **EMERGENT**. Without one it shows **UNDETERMINED: manual triage required**, never routine. API errors and invalid model output after one retry give **FAILED**.
+- **Negation check.** A fact marked "present" whose quote starts with a negation ("No chest pain at rest") is flagged as an interpretation conflict. Statements about missing documentation ("No subsequent assessment is enclosed") are exempt; this requires both a record-type word and a documentation verb, so clinical negatives are still checked.
 - **Tripwire.** A deterministic keyword scan triggers review when warning terms appear but the model marked the category not documented, or contradicted its "absent" claim. Keyword hits never count as findings on their own.
 
 ## Handling new packets

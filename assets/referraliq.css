@@ -119,3 +119,7 @@ button:focus-visible, [role="tab"]:focus-visible, summary:focus-visible { outlin
   .riq-notice { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Action plan inside the next-step box */
+.riq-next .riq-plan { margin: .45rem 0 0; padding-left: 1.1rem; font-size: .95rem; }
+.riq-next .riq-plan li { margin-bottom: .1rem; }

@@ -12,6 +12,8 @@ Time windows are prototype heuristics, not validated clinical thresholds.
 
 from __future__ import annotations
 
+import calendar
+import re
 from dataclasses import dataclass
 from datetime import date
 
@@ -41,15 +43,37 @@ RED_FLAG_RULES: dict[str, RedFlagRule] = {
     "RF9": RedFlagRule("Orthopedic emergency", 2, "red"),
 }
 
-# Red-flag categories that must be addressed when a problem goes to this clinic.
+# Conservative fallback: red-flag categories checked for a clinic's problem when the model did not say which
+# categories are relevant to that specific presenting problem (RUBRIC B6: "relevant to the complaint").
 RELEVANT_RED_FLAGS: dict[str, list[str]] = {"blue": ["RF1", "RF3", "RF4"], "green": ["RF2", "RF6"], "red": ["RF9"]}
 
 
 def parse_date(value: str | None) -> date | None:
+    """A full YYYY-MM-DD date, else None."""
     try:
-        return date.fromisoformat(value) if value else None
+        return date.fromisoformat(value) if value and len(value) == 10 else None
     except ValueError:
         return None
+
+
+def latest_possible_date(value: str | None, reference: date | None = None) -> date | None:
+    """The latest day a YYYY-MM-DD, YYYY-MM or YYYY date could mean, capped at the reference date.
+
+    Used only for red-flag timing: reading a partial date as late as possible keeps the
+    safe-side assumption that an episode may have been recent. No day or month is invented
+    for display; this value is never stored."""
+    if not value:
+        return None
+    if full := parse_date(value):
+        return full
+    m = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", value.strip())
+    if not m:
+        return None
+    year, month = int(m.group(1)), int(m.group(2) or 12)
+    if not 1 <= month <= 12:
+        return None
+    latest = date(year, month, calendar.monthrange(year, month)[1])
+    return min(latest, reference) if reference else latest
 
 
 # ---------------------------------------------------------------------------
@@ -73,7 +97,8 @@ def evaluate_red_flag(rf: RedFlagAssessment, facts: dict[str, VerifiedFact], ref
     # Episode timing comes from symptom/red-flag facts only. Supporting risk evidence (an ECG,
     # family history) is not an episode. The latest episode date is used (safe side).
     episodes = [vf for vf in support if vf.fact.category in ("symptom", "red_flag")]
-    dates = [d for d in [parse_date(rf.onset_date)] + [parse_date(vf.fact.event_date) for vf in episodes] if d]
+    dates = [d for d in [latest_possible_date(rf.onset_date, reference)]
+             + [latest_possible_date(vf.fact.event_date, reference) for vf in episodes] if d]
     onset = max(dates) if dates else None
     ongoing = rf.ongoing == "yes" or (rf.ongoing == "unknown" and any(vf.fact.status == "ongoing" for vf in episodes))
 
@@ -101,12 +126,18 @@ def evaluate_red_flag(rf: RedFlagAssessment, facts: dict[str, VerifiedFact], ref
 
 
 def _add_destination(dests: dict[str, DestinationDecision], destination: str, urgency: str, reason: str,
-                     fact_ids: list[str], source: str, specialty: str | None = None) -> None:
+                     fact_ids: list[str], source: str, specialty: str | None = None,
+                     relation: str = "independent") -> None:
+    if destination == "ed":
+        relation = "emergency"
     current = dests.get(destination)
     if current is None:
         dests[destination] = DestinationDecision(destination=destination, urgency=urgency, rationale=[reason],
-                                                 fact_ids=list(fact_ids), source=source, suggested_specialty=specialty)
+                                                 fact_ids=list(fact_ids), source=source, suggested_specialty=specialty,
+                                                 relation=relation)
         return
+    if relation == "follow_up":
+        current.relation = "follow_up"  # linked to an emergency finding, even if also requested separately
     if URGENCY_RANK[urgency] > URGENCY_RANK[current.urgency]:
         current.urgency = urgency
     current.rationale.append(reason)
@@ -114,6 +145,26 @@ def _add_destination(dests: dict[str, DestinationDecision], destination: str, ur
     current.suggested_specialty = current.suggested_specialty or specialty
     if source == "rule":
         current.source = "rule"
+
+
+def action_plan(destinations: list[DestinationDecision]) -> list[str]:
+    """Every destination as an action, emergency first, so secondary referrals stay visible."""
+    has_ed = any(d.destination == "ed" for d in destinations)
+    order = {"emergency": 0, "follow_up": 1, "independent": 2}
+    steps = []
+    for d in sorted(destinations, key=lambda d: (order[d.relation], d.destination == "referrer",
+                                                 -URGENCY_RANK[d.urgency])):
+        label = DESTINATION_LABELS[d.destination]
+        if d.relation == "emergency":
+            steps.append("Emergency department now: emergency evaluation comes first.")
+        elif d.destination == "referrer":
+            specialty = d.suggested_specialty or "an appropriate specialty"
+            steps.append(f"Return to referring provider with recommendation: refer to {specialty} ({d.urgency}).")
+        elif d.relation == "follow_up":
+            steps.append(f"After emergency evaluation: {label} follow-up ({d.urgency}).")
+        else:
+            steps.append(f"{'Separate referral' if has_ed else 'Refer'}: {label} ({d.urgency}).")
+    return steps
 
 
 def _reference_date(extraction: LLMExtraction, facts: list[VerifiedFact], flags: list[str]) -> date | None:
@@ -172,7 +223,7 @@ def decide(packet: Packet, extraction: LLMExtraction, facts: list[VerifiedFact],
         if finding.decision == "emergent":
             _add_destination(dests, "ed", "emergent", label, finding.fact_ids, "rule")
             _add_destination(dests, rule.follow_up, "urgent", f"Follow-up after emergency evaluation ({rule.name}).",
-                             finding.fact_ids, "rule")
+                             finding.fact_ids, "rule", relation="follow_up")
             if not finding.verified:
                 review.append(f"IMMEDIATE: {rf_id} {rule.name} reported but evidence could not be verified.")
             elif reference is None or not any(facts_by_id[f].fact.event_date for f in finding.fact_ids):
@@ -186,6 +237,7 @@ def decide(packet: Packet, extraction: LLMExtraction, facts: list[VerifiedFact],
     # 2. Revalidate model-proposed problems against surviving evidence (RUBRIC C7)
     invalidated: list[InvalidatedRecommendation] = []
     model_ed_supported = False
+    problems_by_dest: dict[str, list] = {}
     for problem in extraction.problems:
         support = [fid for fid in problem.fact_ids if fid in usable_ids]
         if not support:
@@ -195,12 +247,20 @@ def decide(packet: Packet, extraction: LLMExtraction, facts: list[VerifiedFact],
             review.append(f"Recommendation invalidated: {DESTINATION_LABELS[problem.destination]} for '{problem.description}'.")
             continue
         model_ed_supported |= problem.destination == "ed"
+        problems_by_dest.setdefault(problem.destination, []).append(problem)
         _add_destination(dests, problem.destination, problem.urgency, f"{problem.description}: {problem.rationale}",
                          support, "model", problem.suggested_specialty)
 
-    # 3. Relevant red-flag categories that were never addressed
-    for dest in list(dests):
-        for rf_id in RELEVANT_RED_FLAGS.get(dest, []):
+    # 3. Red-flag categories relevant to each presenting problem that were never addressed (RUBRIC B6/C5).
+    # Relevance comes from the problem itself (model-listed), falling back to the clinic's default list when
+    # the model gave none. Follow-up added only by a red-flag rule is preceded by emergency evaluation.
+    for dest, problems in problems_by_dest.items():
+        relevant: list[str] = []
+        for problem in problems:
+            for rf_id in (problem.relevant_red_flags or RELEVANT_RED_FLAGS.get(dest, [])):
+                if rf_id not in relevant:
+                    relevant.append(rf_id)
+        for rf_id in relevant:
             if effective_state.get(rf_id) == "not_documented":
                 review.append(f"{rf_id} ({RED_FLAG_RULES[rf_id].name}) is not documented for a "
                               f"{DESTINATION_LABELS[dest]} problem; missing information is not a negative finding.")
@@ -266,7 +326,7 @@ def decide(packet: Packet, extraction: LLMExtraction, facts: list[VerifiedFact],
 
     return TriageResult(
         packet_name=packet.name, assessment_status=status, incomplete_reasons=incomplete, overall_urgency=overall,
-        next_step=next_step, patient_name=extraction.patient_name, patient_dob=extraction.patient_dob,
+        next_step=next_step, action_plan=action_plan(ordered), patient_name=extraction.patient_name, patient_dob=extraction.patient_dob,
         patient_confirmed=patient_confirmed, reference_date=reference.isoformat() if reference else None,
         referrer_urgency=extraction.referrer_urgency, referral_reason=extraction.referral_reason,
         destinations=ordered, invalidated=invalidated, emergencies=emergencies,

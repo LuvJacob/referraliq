@@ -165,6 +165,9 @@ def census(refs: list[Referral]) -> None:
     st.markdown('<div class="riq-census">' + "".join(
         f'<div class="{cls}"><b>{n}</b><small>{label}</small></div>' for cls, n, label in cells) + "</div>",
         unsafe_allow_html=True)
+    st.caption("Clinical urgency and assessment completeness are counted independently, so one referral can "
+               "appear in both (for example, an emergent referral with a missing page). Undetermined referrals "
+               "are counted only under incomplete or failed.")
 
 
 def queue_item(ref: Referral) -> None:
@@ -236,17 +239,24 @@ def detail(ref: Referral) -> None:
         '<div class="riq-decision">'
         f'<div><small>Clinical urgency</small>{badge(r.overall_urgency, URGENCY_TEXT[r.overall_urgency])}</div>'
         f'<div><small>Assessment</small>{badge(r.assessment_status, STATUS_TEXT[r.assessment_status])}</div>'
-        f'<div><small>Clinician review</small>{"Required" if needs_review else "Not required"}</div>'
+        f'<div><small>Additional clinician review</small>{"Required" if needs_review else "Not triggered"}</div>'
         f'<div><small>Referrer marked</small>{esc(r.referrer_urgency).capitalize() or "Not stated"}</div>'
         '</div>', unsafe_allow_html=True)
 
     tone = "n-emergent" if r.overall_urgency == "emergent" else "n-review" if needs_review else "n-routine"
-    st.markdown(f'<div class="riq-next {tone}"><b>Next step</b>{esc(r.next_step)}</div>', unsafe_allow_html=True)
+    # The action plan lists every destination, so secondary referrals and return-to-referrer
+    # recommendations stay visible next to the primary action.
+    # "Schedule: ..." and "Return to referring provider ..." already name every destination.
+    already_listed = r.next_step.startswith(("Schedule:", "Return to referring provider"))
+    plan = ("<ul class='riq-plan'>" + "".join(f"<li>{esc(x)}</li>" for x in r.action_plan) + "</ul>"
+            if r.action_plan and not already_listed else "")
+    st.markdown(f'<div class="riq-next {tone}"><b>Next step</b>{esc(r.next_step)}{plan}</div>',
+                unsafe_allow_html=True)
 
     routing(r, pages_for)
 
     if r.review_reasons:
-        st.markdown('<div class="riq-review"><h4>Why a clinician must review this</h4><ul>'
+        st.markdown('<div class="riq-review"><h4>Why additional clinician review is required</h4><ul>'
                     + "".join(f"<li>{esc(x)}</li>" for x in r.review_reasons) + "</ul></div>",
                     unsafe_allow_html=True)
 
@@ -265,8 +275,9 @@ def detail(ref: Referral) -> None:
 
 
 def routing(r: TriageResult, pages_for) -> None:
-    """Immediate destination first, then follow-up after emergency care."""
-    dests = sorted(r.destinations, key=lambda d: -URGENCY_RANK[d.urgency])
+    """Emergency evaluation first, then follow-up linked to the emergency, then separate referrals."""
+    order = {"emergency": 0, "follow_up": 1, "independent": 2}
+    dests = sorted(r.destinations, key=lambda d: (order[d.relation], -URGENCY_RANK[d.urgency]))
     ed = [d for d in dests if d.destination == "ed"]
     rest = [d for d in dests if d.destination != "ed"]
     rows: list[tuple[str, str]] = []
@@ -282,7 +293,8 @@ def routing(r: TriageResult, pages_for) -> None:
 
     if ed:
         rows.append(("Now", describe(ed[0])))
-        rows += [("After ED evaluation", describe(d)) for d in rest]
+        rows += [("After ED evaluation" if d.relation == "follow_up"
+                  else "Return" if d.destination == "referrer" else "Separate referral", describe(d)) for d in rest]
     elif rest:
         rows += [("Refer to" if d.destination != "referrer" else "Return", describe(d)) for d in rest]
     else:
