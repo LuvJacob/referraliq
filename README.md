@@ -30,6 +30,8 @@ On macOS/Linux, use `source .venv/bin/activate` and `cp`. The app opens at http:
 
 Live tests that call Gemini: `pytest -m live`. They always make fresh requests (`use_cache=False`).
 
+Test status at submission (2026-12-02): **53 offline tests passed** and **8 live tests passed** (6 sample packets + 2 synthetic packets, fresh Gemini requests). Five further synthetic packets written independently of the app were also run through the UI as an informal check; they aren't part of the automated suite.
+
 ## Demo video
 
 _Link to be added: 90-second to 2-minute walkthrough._
@@ -114,10 +116,36 @@ Upload any PDF in the app; no code change is needed. Nothing in the code or prom
 - Authentication and audit logging.
 - Clinician validation of the rules and time windows.
 
+**Known limitations** (as of the final backend, commit `3b6b962`):
+- **Evidence:**
+  - Code checks that each quote really appears on the cited page, not that it fully proves the finding. Whether a quote substantiates its statement depends on the prompt and on human review of the quote and the context.
+  - The negation check only catches quotes that *start* with a negation word. Its exemption for statements about missing documentation is keyword-based, so unusual phrasing can be missed or wrongly flagged.
+  - The keyword tripwire skips conditional and advice sentences ("if…", "call 911…", "advised…") to avoid false alarms. A real event described in such a sentence won't trigger it.
+- **Dates:** the code guard that strips an invented month or day only works when the model also returns the original date wording. If the model gives a full date with no wording, only the prompt prevents invented precision.
+- **Review triggers:**
+  - The model chooses which red-flag categories are relevant to each problem. If it under-lists them, fewer reviews fire; the clinic's conservative defaults apply only when it lists none.
+  - Some review reasons are still conservative rather than clinically essential (for example, an unrecorded heart rate for routine palpitations).
+- **Urgency:** code never lowers an urgency the model proposes. If the model calls a post-ED follow-up "emergent", the follow-up shows as emergent.
+- **Patient identity:**
+  - The patient is confirmed only when name and DOB appear together on at least two pages.
+  - DOBs are recognized in `YYYY-MM-DD` and `MM/DD/YYYY` formats only.
+  - A page with no DOB is excluded only when it has a labelled patient-name field at the start of a line that clearly names someone else.
+- **Model:**
+  - Results vary somewhat between runs, even at temperature 0. Decisions were stable across the runs tested, but model-written wording and flags change.
+  - The model id (`gemini-3.8-flash`) may be renamed or retired; set `GEMINI_MODEL` in `.env` to switch.
+  - The free tier has rate limits. Each packet takes roughly 30–60 seconds, and packets are processed one at a time.
+- **Scope:**
+  - No OCR, so image-only pages are flagged as unreadable rather than read.
+  - Red-flag time windows are prototype heuristics; "current" means 2 days.
+  - Results live only in the browser session: they are lost on refresh, with no export, audit log or authentication.
+  - Rules, windows and sample expectations are not clinician-validated.
+- **Environment:** `.claude/launch.json` (the editor preview config) uses a Windows path to the virtual environment. Running `streamlit run app.py` works on any OS.
+
 ## AI tools used
 
 - **Claude Code**: requirements analysis, rubric drafting, code generation and test writing, under my direction and review.
 - **Google Gemini Flash**: inside the application, for structured fact extraction.
+- **OpenAI GPT**: an independent external review of the app's results on the five extra synthetic packets. Its findings informed the final reliability pass.
 
 ## What I would not trust this system to decide on its own
 
