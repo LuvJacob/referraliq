@@ -14,3 +14,15 @@ __pycache__/
 
 # Browser test artifacts
 .playwright-mcp/
+
+# Kept local, not published
+review/
+packets/*.pdf
+Referral_Triage_Project.pdf
+README_TEMPLATE.md
+CLAUDE.md
+
+# Local tooling and editor config
+.claude/
+.impeccable/
+*.bundle

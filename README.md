@@ -21,20 +21,27 @@ copy .env.example .env      # then paste your key after GEMINI_API_KEY=
 streamlit run app.py
 ```
 
-On macOS/Linux, use `source .venv/bin/activate` and `cp`. The app opens at http://localhost:8501 (bound to localhost only). Drag one or more referral PDFs onto the upload area and choose **Analyze Referral Packets**. Each PDF is analyzed on its own, with its own model request, so patients are never mixed. A per-document status shows progress, and a packet that fails does not stop the others. Results go into a work queue ordered by clinical priority (emergent, manual triage needed, urgent, routine); open any referral to see its decision, routing, evidence and flags. **Clear session and start over** empties the queue. The sample packets in `packets/` are used by the automated tests and can also be uploaded.
+On macOS/Linux, use `source .venv/bin/activate` and `cp`. The app opens at http://localhost:8501 (bound to localhost only). Drag one or more referral PDFs onto the upload area and choose **Analyze Referral Packets**. Each PDF is analyzed on its own, with its own model request, so patients are never mixed. A per-document status shows progress, and a packet that fails does not stop the others. Results go into a work queue ordered by clinical priority (emergent, manual triage needed, urgent, routine); open any referral to see its decision, routing, evidence and flags. **Clear session and start over** empties the queue.
+
+**Test packets.** The six sample packets that came with the assignment are **not included in this repository**, because the assignment brief doesn't say they may be redistributed. To use them, take them from the assignment materials and save them as `packets/packet_01.pdf` to `packets/packet_06.pdf`. You can also upload any synthetic referral PDF of the same kind; the app needs no packet-specific setup. Never upload real patient data.
 
 **Without a key or internet:**
 - The UI still runs and shows a clear **FAILED / UNDETERMINED** result. It never gives a guessed recommendation.
 - The offline test suite runs fully: `pytest -m "not live"`.
 - Model output caching is **off by default**: every analysis is a fresh Gemini request. Code can opt in with `run_triage(..., use_cache=True)`. The cache key hashes the PDF bytes, the full system prompt (instructions + RUBRIC.md text), `PROMPT_VERSION`, `SCHEMA_VERSION`, the JSON schema and the model id, so editing the rubric or prompt never reuses stale output.
 
-Live tests that call Gemini: `pytest -m live`. They always make fresh requests (`use_cache=False`).
+Live tests that call Gemini: `pytest -m live`. They always make fresh requests (`use_cache=False`). The 2 synthetic-packet tests build their PDFs in code and always run. The 6 sample-packet tests are skipped unless the sample packets are in `packets/` (see above).
 
-Test status at submission (2026-12-02): **53 offline tests passed** and **8 live tests passed** (6 sample packets + 2 synthetic packets, fresh Gemini requests). Five further synthetic packets written independently of the app were also run through the UI as an informal check; they aren't part of the automated suite.
+**Evaluation results at submission (2026-12-02):**
+- **53 offline tests passed.** These cover verification, identity, rules, failure handling and rubric consistency, with no API key needed.
+- **8 live integration tests passed.** These made fresh Gemini requests on the 6 sample packets and 2 synthetic packets generated in code.
+- **5 independently written synthetic referral packets were tested through the browser UI.** They were not seen during development and are not part of the automated suite.
+- **5/5 agreement** with each packet author's provisional expected overall urgency and primary referral destination(s).
+- **This is not clinical validation.** All expected outcomes are provisional readings by non-clinicians, and a clinician has not reviewed the rules, time windows or results. The numbers show the prototype behaves as designed on a small synthetic set, not that it is clinically safe.
 
 ## Demo video
 
-_Link to be added: 90-second to 2-minute walkthrough._
+> **PLACEHOLDER: the demo video link will be added here before submission.** (A 90-second to 2-minute walkthrough of the tool working.)
 
 ## How it works
 
@@ -102,7 +109,7 @@ The tool uses it in two ways:
 
 ## Handling new packets
 
-Upload any PDF in the app; no code change is needed. Nothing in the code or prompt refers to the sample patients. Unseen packets go through the same extraction, verification and rules. The live test suite includes two synthetic packets the system has never seen: one with only negated and historical symptoms, and one with a wrong-patient page, a missing page and an embedded prompt-injection line.
+Upload any PDF in the app; no code change is needed. Nothing in the code or prompt refers to the sample patients. Unseen packets go through the same extraction, verification and rules. Five independently written synthetic packets were also run through the UI (see the evaluation results under "How to run"). The live test suite includes two synthetic packets the system has never seen: one with only negated and historical symptoms, and one with a wrong-patient page, a missing page and an embedded prompt-injection line.
 
 ## Where I invested, and what I skipped
 
@@ -139,7 +146,6 @@ Upload any PDF in the app; no code change is needed. Nothing in the code or prom
   - Red-flag time windows are prototype heuristics; "current" means 2 days.
   - Results live only in the browser session: they are lost on refresh, with no export, audit log or authentication.
   - Rules, windows and sample expectations are not clinician-validated.
-- **Environment:** `.claude/launch.json` (the editor preview config) uses a Windows path to the virtual environment. Running `streamlit run app.py` works on any OS.
 
 ## AI tools used
 
